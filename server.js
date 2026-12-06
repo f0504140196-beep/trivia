@@ -134,7 +134,8 @@ const hangupWith = (text) => `id_list_message=t-${text}&go_to_folder=hangup`;
 function readQuestion(n, qid, notice) {
   const intro = notice ? `t-${notice}.` : '';
   const digitsCount = String(n).length + 1; // מספר השאלה + ספרת התשובה
-  return `read=${intro}t-הקישו את מספר השאלה ולאחריו את מספר התשובה=Q${qid},no,${digitsCount},${digitsCount},20,No,yes,yes,,1234,1,,,,no`;
+  const allowedAnswers = [1, 2, 3, 4].map((answer) => `${n}${answer}`).join('.');
+  return `read=${intro}t-הקישו את מספר השאלה ולאחריו את מספר התשובה=Q${qid},no,${digitsCount},${digitsCount},20,No,yes,yes,,${allowedAnswers},1,,,,no`;
 }
 function readWait(st, text) {
   // הקשה ריקה מותרת (Ok) — היא פשוט מחזירה את הפנייה לשרת
