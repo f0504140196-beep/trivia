@@ -1,0 +1,9 @@
+{
+  "name": "hanukkah-trivia-api",
+  "version": "1.0.0",
+  "description": "גשר בין מודול API של ימות המשיח לשעשועון חנוכה",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}

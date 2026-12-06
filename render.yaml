@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: hanukkah-trivia
+    runtime: node
+    plan: free
+    buildCommand: echo ok
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: LINE_NUMBER
+        value: 0772176399
+      - key: ADMIN_KEY
+        generateValue: true
+      - key: IVR_SECRET
+        generateValue: true

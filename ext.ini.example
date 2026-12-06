@@ -1,0 +1,5 @@
+type=api
+api_link=https://YOUR-SERVICE.onrender.com/ivr
+api_url_post=yes
+api_add_0=secret=YOUR_IVR_SECRET
+api_end_goto=hangup
