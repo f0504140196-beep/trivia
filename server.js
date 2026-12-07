@@ -43,6 +43,7 @@ const game = {
   updatedAt: 0,
 };
 const answered = new Set(); // טלפונים שכבר ענו על השאלה הנוכחית
+const presence = new Map(); // טלפון -> {status, at}; נשמר גם לאחר ניתוק לצורך תצוגה למנהל
 
 const elapsedMs = () =>
   game.accumulated + (game.accepting && game.openSince ? Date.now() - game.openSince : 0);
@@ -57,6 +58,13 @@ function broadcast(payload) {
   backlog.push(ev);
   if (backlog.length > 300) backlog.shift();
   for (const res of clients) res.write(`id: ${ev.id}\ndata: ${ev.data}\n\n`);
+}
+function setPresence(phone, status) {
+  if (!phone) return;
+  const previous = presence.get(phone);
+  const item = { status, at: Date.now() };
+  presence.set(phone, item);
+  if (!previous || previous.status !== status) broadcast({ type: 'presence', phone, ...item });
 }
 setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 20000).unref();
 
@@ -110,12 +118,18 @@ const HOLD_MS = Number(process.env.HOLD_MS) || 15000;          // כמה זמן 
 const IDLE_MS = Number(process.env.IDLE_MS) || 5 * 60 * 1000;  // אחרי כמה זמן בלי שאלה פתוחה מנתקים את המתקשר
 const CALL_TTL_MS = 3 * 60 * 60 * 1000;
 
-const calls = new Map();      // ApiCallId -> {pending, promptedQ, seq, idleSince, created}
+const calls = new Map();      // ApiCallId -> {phone, pending, promptedQ, seq, idleSince, created}
 const openWaiters = new Set();
+
+function disconnectCall(callId) {
+  const st = calls.get(callId);
+  calls.delete(callId);
+  if (st?.phone && ![...calls.values()].some((other) => other.phone === st.phone)) setPresence(st.phone, 'disconnected');
+}
 
 setInterval(() => {
   const old = Date.now() - CALL_TTL_MS;
-  for (const [id, st] of calls) if (st.created < old) calls.delete(id);
+  for (const [id, st] of calls) if (st.created < old) disconnectCall(id);
 }, 10 * 60 * 1000).unref();
 
 function waitForOpen(ms, req) {
@@ -133,11 +147,9 @@ const hangupWith = (text) => `id_list_message=t-${text}&go_to_folder=hangup`;
 // שם,קיים,מקס,מין,זמן,השמעה,כוכבית,אפס,החלפה,מותר,ניסיונות,ריק,ערך,מקלדת,אישור
 function readQuestion(n, qid, notice) {
   const intro = notice ? `t-${notice}.` : '';
-  const digitsCount = String(n).length + 1; // מספר השאלה + ספרת התשובה
-  // אין רשימת "ערכים מותרים" בצד ימות המשיח: היא גרמה לכך שבהחלפת
-  // שאלה הקשה תקינה נדחתה שם כ"בחירה לא חוקית" עוד לפני שהגיעה לשרת.
-  // האימות המלא נעשה למטה ב-handleIvr לפי מספר השאלה וספרת תשובה 1–4.
-  return `read=${intro}t-הקישו את מספר השאלה ולאחריו את מספר התשובה=Q${qid},no,${digitsCount},${digitsCount},20,No,yes,yes,,,1,,,,no`;
+  // השרת כבר יודע איזו שאלה פעילה, ולכן המתקשר מקיש רק 1–4.
+  // האימות נעשה ב-handleIvr כדי למנוע הודעות שגויות של "בחירה לא חוקית".
+  return `read=${intro}t-הקישו את מספר התשובה=Q${qid},no,1,1,20,No,yes,yes,,,1,,,,no`;
 }
 function readWait(st, text) {
   // הקשה ריקה מותרת (Ok) — היא פשוט מחזירה את הפנייה לשרת
@@ -148,15 +160,18 @@ async function handleIvr(params, req) {
   if (IVR_SECRET && params.secret !== IVR_SECRET) return hangupWith('שגיאת הרשאה');
 
   const callId = params.ApiCallId || params.ApiPhone || 'unknown';
-  if (params.hangup === 'yes') { calls.delete(callId); return 'noop=hangup'; }
-
   const phone = normPhone(params.ApiPhone);
+  if (params.hangup === 'yes') { disconnectCall(callId); return 'noop=hangup'; }
   if (game.players && game.players.length && !game.players.includes(phone)) {
     return hangupWith('המספר שממנו חייגתם אינו רשום במשחק');
   }
 
   let st = calls.get(callId);
-  if (!st) { st = { pending: null, promptedQ: null, seq: 0, idleSince: Date.now(), created: Date.now() }; calls.set(callId, st); }
+  if (!st) {
+    st = { phone, pending: null, promptedQ: null, seq: 0, idleSince: Date.now(), created: Date.now() };
+    calls.set(callId, st);
+    setPresence(phone, 'connected');
+  }
 
   // 1) עיבוד ההקשה שהמתקשר הזין (אם הפנייה הזאת היא תשובה לשאלה)
   let notice = '';
@@ -168,13 +183,10 @@ async function handleIvr(params, req) {
       const current = game.accepting && Number(m[1]) === game.questionNumber && Number(m[2]) === game.qSeq;
       if (!current) notice = game.accepting ? 'השאלה כבר הסתיימה' : 'ההקשה נסגרה';
       else if (answered.has(phone)) notice = 'כבר ענית על השאלה הזאת';
-      else if (!entered.startsWith(m[1]) || entered.length !== String(m[1]).length + 1) {
-        notice = 'מספר השאלה שהוקש אינו תואם לשאלה שעל המסך';
-      }
-      else if (/^[1-4]$/.test(entered.slice(-1))) {
-        const ans = entered.slice(-1);
+      else if (/^[1-4]$/.test(entered)) {
+        const ans = entered;
         answered.add(phone);
-        broadcast({ phone, digits: entered, elapsedMs: elapsedMs(), at: Date.now() });
+        broadcast({ type: 'answer', phone, digits: ans, answer: Number(ans), questionNumber: game.questionNumber, elapsedMs: elapsedMs(), at: Date.now() });
         notice = 'תשובתך נקלטה';
       }
       else notice = 'יש להקיש תשובה בין אחת לארבע';
@@ -200,7 +212,7 @@ async function handleIvr(params, req) {
   if (notice) return readWait(st, `${notice}.t-ממתינים לשאלה הבאה`);
 
   // 4) המתנה: מחזיקים את הפנייה עד שנפתחת שאלה (או עד HOLD_MS)
-  if (Date.now() - st.idleSince > IDLE_MS) return hangupWith('אין כרגע שאלה פעילה, להתראות');
+  if (Date.now() - st.idleSince > IDLE_MS) { disconnectCall(callId); return hangupWith('אין כרגע שאלה פעילה, להתראות'); }
   if (!isOpen() || st.promptedQ === qidNow()) await waitForOpen(HOLD_MS, req);
   r = promptIfNew();
   if (r) return r;
@@ -234,6 +246,7 @@ const server = http.createServer(async (req, res) => {
         'X-Accel-Buffering': 'no',
       });
       res.write('retry: 2000\n\n');
+      res.write(`data: ${JSON.stringify({ type: 'presence-snapshot', people: [...presence].map(([phone, value]) => ({ phone, ...value })) })}\n\n`);
       const since = Number(req.headers['last-event-id']);
       if (Number.isFinite(since)) for (const ev of backlog) if (ev.id > since) res.write(`id: ${ev.id}\ndata: ${ev.data}\n\n`);
       clients.add(res);
