@@ -176,7 +176,9 @@ async function handleIvr(params, req) {
   // 1) עיבוד ההקשה שהמתקשר הזין (אם הפנייה הזאת היא תשובה לשאלה)
   let notice = '';
   if (st.pending && st.pending.startsWith('Q')) {
-    const m = /^Q(\d+)_(\d+)$/.exec(st.pending);
+    // הסיומת השלישית היא מספר ניסיון ייחודי, כדי שימות המשיח לא תחזיר
+    // אוטומטית ערך ישן כאשר מבקשים להקיש שוב אחרי ספרה לא חוקית.
+    const m = /^Q(\d+)_(\d+)(?:_(\d+))?$/.exec(st.pending);
     const val = params[st.pending];
     if (val !== undefined) {
       const entered = String(val).replace(/\D/g, '');
@@ -205,8 +207,9 @@ async function handleIvr(params, req) {
     if (!isOpen() || st.promptedQ === qidNow()) return null;
     st.promptedQ = qidNow(); st.idleSince = Date.now();
     if (answered.has(phone)) return null;                      // כבר ענה (למשל מחיבור קודם)
-    st.pending = `Q${qidNow()}`;
-    return readQuestion(game.questionNumber, qidNow(), notice);
+    const attemptId = `${qidNow()}_${++st.seq}`;
+    st.pending = `Q${attemptId}`;
+    return readQuestion(game.questionNumber, attemptId, notice);
   };
 
   // 2) יש שאלה חדשה פתוחה? שואלים מיד
