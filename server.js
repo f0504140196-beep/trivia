@@ -189,7 +189,12 @@ async function handleIvr(params, req) {
         broadcast({ type: 'answer', phone, digits: ans, answer: Number(ans), questionNumber: game.questionNumber, elapsedMs: elapsedMs(), at: Date.now() });
         notice = 'תשובתך נקלטה';
       }
-      else notice = 'יש להקיש תשובה בין אחת לארבע';
+      else {
+        // ספרה שאינה 1–4 אינה נחשבת תשובה ואינה נועלת את השאלה.
+        // מאפסים את סימון ההשמעה כדי לשלוח מיד בקשת הקשה חדשה לאותה שאלה.
+        notice = 'בחירה לא חוקית. יש להקיש תשובה בין אחת לארבע';
+        st.promptedQ = null;
+      }
     }
   }
   st.pending = null;
