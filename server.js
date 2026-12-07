@@ -134,8 +134,10 @@ const hangupWith = (text) => `id_list_message=t-${text}&go_to_folder=hangup`;
 function readQuestion(n, qid, notice) {
   const intro = notice ? `t-${notice}.` : '';
   const digitsCount = String(n).length + 1; // מספר השאלה + ספרת התשובה
-  const allowedAnswers = [1, 2, 3, 4].map((answer) => `${n}${answer}`).join('.');
-  return `read=${intro}t-הקישו את מספר השאלה ולאחריו את מספר התשובה=Q${qid},no,${digitsCount},${digitsCount},20,No,yes,yes,,${allowedAnswers},1,,,,no`;
+  // אין רשימת "ערכים מותרים" בצד ימות המשיח: היא גרמה לכך שבהחלפת
+  // שאלה הקשה תקינה נדחתה שם כ"בחירה לא חוקית" עוד לפני שהגיעה לשרת.
+  // האימות המלא נעשה למטה ב-handleIvr לפי מספר השאלה וספרת תשובה 1–4.
+  return `read=${intro}t-הקישו את מספר השאלה ולאחריו את מספר התשובה=Q${qid},no,${digitsCount},${digitsCount},20,No,yes,yes,,,1,,,,no`;
 }
 function readWait(st, text) {
   // הקשה ריקה מותרת (Ok) — היא פשוט מחזירה את הפנייה לשרת
@@ -162,7 +164,7 @@ async function handleIvr(params, req) {
     const m = /^Q(\d+)_(\d+)$/.exec(st.pending);
     const val = params[st.pending];
     if (val !== undefined) {
-      const entered = String(val).trim();
+      const entered = String(val).replace(/\D/g, '');
       const current = game.accepting && Number(m[1]) === game.questionNumber && Number(m[2]) === game.qSeq;
       if (!current) notice = game.accepting ? 'השאלה כבר הסתיימה' : 'ההקשה נסגרה';
       else if (answered.has(phone)) notice = 'כבר ענית על השאלה הזאת';
@@ -175,6 +177,7 @@ async function handleIvr(params, req) {
         broadcast({ phone, digits: entered, elapsedMs: elapsedMs(), at: Date.now() });
         notice = 'תשובתך נקלטה';
       }
+      else notice = 'יש להקיש תשובה בין אחת לארבע';
     }
   }
   st.pending = null;
