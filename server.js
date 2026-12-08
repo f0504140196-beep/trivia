@@ -43,6 +43,7 @@ const game = {
   updatedAt: 0,
 };
 const answered = new Set(); // טלפונים שכבר ענו על השאלה הנוכחית
+const answerRecords = new Map(); // טלפון -> אירוע התשובה; מאפשר שחזור למסך אחרי ניתוק SSE
 const presence = new Map(); // טלפון -> {status, at}; נשמר גם לאחר ניתוק לצורך תצוגה למנהל
 
 const elapsedMs = () =>
@@ -189,7 +190,9 @@ async function handleIvr(params, req) {
       else if (/^[1-4]$/.test(entered)) {
         const ans = entered;
         answered.add(phone);
-        broadcast({ type: 'answer', phone, digits: ans, answer: Number(ans), questionNumber: game.questionNumber, elapsedMs: elapsedMs(), at: Date.now() });
+        const payload = { type: 'answer', phone, digits: ans, answer: Number(ans), questionNumber: game.questionNumber, qSeq: game.qSeq, elapsedMs: elapsedMs(), at: Date.now() };
+        answerRecords.set(phone, payload);
+        broadcast(payload);
         notice = 'תשובתך נקלטה';
       }
       else {
@@ -256,6 +259,7 @@ const server = http.createServer(async (req, res) => {
       });
       res.write('retry: 2000\n\n');
       res.write(`data: ${JSON.stringify({ type: 'presence-snapshot', people: [...presence].map(([phone, value]) => ({ phone, ...value })) })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'answer-snapshot', questionNumber: game.questionNumber, qSeq: game.qSeq, answers: [...answerRecords.values()] })}\n\n`);
       const since = Number(req.headers['last-event-id']);
       if (Number.isFinite(since)) for (const ev of backlog) if (ev.id > since) res.write(`id: ${ev.id}\ndata: ${ev.data}\n\n`);
       clients.add(res);
@@ -273,7 +277,7 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now();
 
       if (n !== game.questionNumber || seq !== game.qSeq) {   // שאלה חדשה / איפוס שאלה
-        game.accumulated = 0; game.openSince = 0; game.accepting = false; answered.clear();
+        game.accumulated = 0; game.openSince = 0; game.accepting = false; answered.clear(); answerRecords.clear();
       }
       if (accepting && !game.accepting) game.openSince = now;
       if (!accepting && game.accepting) { game.accumulated += now - game.openSince; game.openSince = 0; }
