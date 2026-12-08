@@ -31,6 +31,7 @@ const LINE_NUMBER = process.env.LINE_NUMBER || '0772176399';
 const CLIENT_FILES = ['hanukkah-family-arena.html', 'hanukkah-family-arena(1).html'];
 const clientPath = CLIENT_FILES.map((name) => path.join(__dirname, name)).find(fs.existsSync);
 const clientHtml = clientPath ? fs.readFileSync(clientPath) : null;
+const introVideoPath = path.join(__dirname, 'intro-video.mp4');
 
 // ───────────── מצב המשחק (בזיכרון) ─────────────
 const game = {
@@ -306,6 +307,22 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/health') return send(res, 200, { ok: true, clients: clients.size });
+
+    if (url.pathname === '/intro-video.mp4' && fs.existsSync(introVideoPath)) {
+      const size = fs.statSync(introVideoPath).size;
+      const range = req.headers.range;
+      if (range) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+        if (!match) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+        const start = match[1] ? Number(match[1]) : 0;
+        const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+        if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+        res.writeHead(206, { 'Content-Type': 'video/mp4', 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'Cache-Control': 'public, max-age=3600' });
+        return fs.createReadStream(introVideoPath, { start, end }).pipe(res);
+      }
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=3600' });
+      return fs.createReadStream(introVideoPath).pipe(res);
+    }
 
     if ((url.pathname === '/' || url.pathname === '/index.html') && clientHtml) {
       res.writeHead(200, {
