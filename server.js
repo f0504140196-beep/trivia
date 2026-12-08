@@ -14,7 +14,7 @@
  *   IVR_SECRET   סוד משותף. אם מוגדר, ימות המשיח חייבת לשלוח secret=... (api_add_0=secret=...)
  *   LINE_NUMBER  מספר הקו (לתצוגה בלבד)
  *   HOLD_MS      זמן החזקת פנייה בהמתנה לשאלה הבאה (ברירת מחדל 15000)
- *   IDLE_MS      ניתוק מתקשר אחרי זמן בלי שאלה פעילה (ברירת מחדל 5 דקות)
+ *   IDLE_MS      ניתוק מתקשר אחרי זמן בלי שאלה פעילה (ברירת מחדל שעתיים)
  */
 const http = require('http');
 const { URL } = require('url');
@@ -117,8 +117,8 @@ const adminOk = (req, url) =>
 // המתקשר נשאר על הקו לאורך כל המשחק:  שאלה ← תשובה ← המתנה ← שאלה הבאה ...
 // כל הטקסטים בהקראה: בלי נקודה ובלי מקף בתוך טקסט (תווים שמורים בפרוטוקול).
 const HOLD_MS = Number(process.env.HOLD_MS) || 15000;          // כמה זמן השרת "מחזיק" את הפנייה בהמתנה לשאלה הבאה
-const IDLE_MS = Number(process.env.IDLE_MS) || 5 * 60 * 1000;  // אחרי כמה זמן בלי שאלה פתוחה מנתקים את המתקשר
-const CALL_TTL_MS = 3 * 60 * 60 * 1000;
+const IDLE_MS = Number(process.env.IDLE_MS) || 2 * 60 * 60 * 1000;
+const CALL_TTL_MS = 12 * 60 * 60 * 1000;
 
 const calls = new Map();      // ApiCallId -> {phone, pending, promptedQ, seq, idleSince, created}
 const openWaiters = new Set();
@@ -174,6 +174,8 @@ async function handleIvr(params, req) {
     calls.set(callId, st);
     setPresence(phone, 'connected');
   }
+  // כל פנייה פעילה מהקו מאשרת מחדש שהמתקשר עדיין מחובר.
+  setPresence(phone, 'connected');
 
   // 1) עיבוד ההקשה שהמתקשר הזין (אם הפנייה הזאת היא תשובה לשאלה)
   let notice = '';
